@@ -1,0 +1,138 @@
+// Numbers, dates and errors as a chart writes them. The numbers of the first test and the times of the ticks are from
+// the tests of d3-format and d3-scale; the names of the months are those of the Unicode CLDR.
+import std.panicking;
+import std.panic.location;
+import std.num.f64;
+import std.error.failure;
+import std.string.from_bytes;
+import charts;
+import charts.failure;
+
+let day: int = 86400;
+
+def arabic(): writing_conventions { return new_writing_conventions(chart_language.arabic(), chart_digits.western()); }
+def arabic_indic(): writing_conventions { return new_writing_conventions(chart_language.arabic(), chart_digits.arabic_indic()); }
+def english(): writing_conventions { return new_writing_conventions(chart_language.english(), chart_digits.western()); }
+
+@@test
+def numbers_have_their_marks(): unit {
+    let style: number_style = new_number_style().decimals(2);
+    assert(number_text(1234.56, &style, &arabic_indic()) == "١٬٢٣٤٫٥٦");
+    assert(number_text(1234.56, &style, &arabic()) == "1,234.56");
+    assert(number_text(1234.56, &style.grouping(false), &english()) == "1234.56");
+    assert(number_text(-1234.5, &new_number_style(), &english()) == "-1,234.5");
+    // Rounded to nothing it has no sign.
+    assert(number_text(-0.001, &new_number_style().decimals(1), &english()) == "0.0");
+    assert(number_text(missing_value(), &new_number_style(), &english()) == "");
+    assert(number_text(1.0e21, &new_number_style(), &english()) == "1E21");
+}
+
+@@test
+def decimals_come_from_the_step(): unit {
+    for (step, decimals) in [(8.9, 0), (1.1, 0), (0.89, 1), (0.11, 1), (0.089, 2), (0.011, 2)] { assert(decimals_for_step(step) == decimals); }
+    assert(number_text(0.5, &new_number_style(), &english(), step: 0.25) == "0.5");
+    assert(number_text(2.0, &new_number_style(), &english(), step: 0.5) == "2.0");
+}
+
+@@test
+def percents_and_currencies(): unit {
+    assert(number_text(0.125, &new_number_style().percent(), &english()) == "12.5%");
+    assert(number_text(1234.5, &new_number_style().decimals(2).currency("$"), &english()) == "$1,234.50");
+    // The code of a currency has a space that does not break.
+    assert(number_text(5.0, &new_number_style().currency("USD"), &english()) == from_bytes(&[0x55, 0x53, 0x44, 0xC2, 0xA0, 0x35]));
+}
+
+@@test
+def large_numbers_are_short(): unit {
+    let style: number_style = new_number_style().short();
+    assert(number_text(1500.0, &style, &arabic()) == "1.5 ألف");
+    assert(number_text(3000.0, &style, &arabic()) == "3 آلاف");
+    assert(number_text(12000.0, &style, &arabic()) == "12 ألف");
+    assert(number_text(2500000.0, &style, &arabic_indic()) == "٢٫٥ مليون");
+    assert(number_text(999960.0, &style, &english()) == "1M");
+    assert(number_text(950.0, &style, &english()) == "950");
+}
+
+@@test
+def excel_gets_the_same_numbers_as_formats(): unit {
+    assert(excel_number_format(&new_number_style().decimals(2), &english()) == "#,##0.00");
+    assert(excel_number_format(&new_number_style().percent(), &english()) == "#,##0%");
+    assert(excel_number_format(&new_number_style(), &english()) == "General");
+    assert(excel_number_format(&new_number_style(), &english(), step: 0.5) == "#,##0.0");
+}
+
+@@track_caller
+def reads(outcome: result string, chart_error, expected: string, _place: source_location): unit {
+    match outcome with | ok(text) -> { assert(text == expected); } | err(_) -> { assert(false); };
+}
+
+// Day 20502 after 1970 is 18 February 2026, which is 1 Ramadan 1447.
+@@test
+def times_are_dates_of_their_calendar(): unit {
+    let seconds: int = 20502 * day;
+    let gregorian: date_style = new_date_style(chart_calendar.gregorian()).part(date_part.month_and_year());
+    reads(date_text(seconds, &gregorian, &english()), "Feb 2026");
+    reads(date_text(seconds, &gregorian, &arabic()), "فبراير 2026");
+    reads(date_text(seconds, &gregorian.month_names(month_name_set.levantine()), &arabic()), "شباط 2026");
+    let hijri: date_style = new_date_style(chart_calendar.hijri());
+    reads(date_text(seconds, &hijri.part(date_part.month_and_year()), &arabic()), "رمضان 1447");
+    reads(date_text(seconds, &hijri.part(date_part.day_and_month()), &arabic_indic()), "١ رمضان");
+    reads(date_text(seconds + 3600 * 9 + 1800, &gregorian.part(date_part.time()), &english()), "09:30");
+    // Three hours east it is past midnight.
+    reads(date_text(seconds - 3600, &gregorian.offset_minutes(180).part(date_part.full()), &english()), "2/18/2026");
+}
+
+@@track_caller
+def ticks_are(start: int, stop: int, expected: vector int, _place: source_location): unit {
+    match time_ticks(start, stop, 4.0, &new_date_style(chart_calendar.gregorian())) with | ok(ticks) -> { assert(ticks == expected); } | err(_) -> { assert(false); };
+}
+
+// 1 January 2011, a Saturday, is day 14975.
+@@test
+def time_ticks_are_whole_days_and_months(): unit {
+    let first: int = 14975 * day;
+    let evening: int = first + 16 * 3600 + 28 * 60 + 27;
+    let to_time: int = 21 * 3600 + 34 * 60 + 12;
+    ticks_are(evening, first + 4 * day + to_time, [first + day, first + 2 * day, first + 3 * day, first + 4 * day]);
+    ticks_are(evening, first + 22 * day + to_time, [first + day, first + 8 * day, first + 15 * day, first + 22 * day]);
+    // 18 January to 2 May: February, March, April and May.
+    ticks_are(first + 17 * day, first + 121 * day, [first + 31 * day, first + 59 * day, first + 90 * day, first + 120 * day]);
+    let morning: int = first + 12 * 3600;
+    ticks_are(morning + 507, morning + 3852, [morning + 900, morning + 1800, morning + 2700, morning + 3600]);
+}
+
+@@test
+def errors_speak_both_languages(): unit {
+    let short: chart = new_chart(chart_kind.column(), chart_language.english()).categories(["a", "b"]).series(new_series(&"Sales", [1.0]));
+    match check_chart(&short) with
+    | err(error) -> {
+        assert(error.message(chart_language.english()) == "the series \"Sales\" has 1 values, not 2");
+        assert(error.message(chart_language.arabic()) == "قيم السلسلة «Sales» عددها 1، والمنتظر 2");
+        assert(error_is(&error_from_chart_error(&error), &"charts", &"طول_السلسلة"));
+    }
+    | ok(_) -> { assert(false); };
+}
+
+@@track_caller
+def refused(description: chart, expected: string, _place: source_location): unit {
+    match check_chart(&description) with
+    | err(error) -> { assert(error_is(&error_from_chart_error(&error), &"charts", &expected)); }
+    | ok(_) -> { assert(false); };
+}
+
+def of_kind(kind: chart_kind, values: vector f64): chart { return new_chart(kind, chart_language.arabic()).series(new_series(&"س", values)); }
+
+@@test
+def wrong_descriptions_are_refused(): unit {
+    let logarithmic: chart_axis = new_axis().scale(axis_scale.logarithmic());
+    refused(of_kind(chart_kind.pie(), [1.0, -2.0]), "قيمة_سالبة");
+    refused(of_kind(chart_kind.line(), [1.0, 0.0]).value_axis(clone(&logarithmic)), "لوغاريتم_غير_موجب");
+    refused(of_kind(chart_kind.line(), [1.0]).value_axis(logarithmic).stacking(series_stacking.stacked()), "تكديس_لوغاريتمي");
+    refused(of_kind(chart_kind.line(), [infinity_f64()]), "قيمة_غير_منتهية");
+    refused(of_kind(chart_kind.line(), [1.0]).value_axis(new_axis().minimum(5.0).maximum(2.0)), "مدى_غير_صالح");
+    refused(of_kind(chart_kind.line(), [1.0]).size(0.0, 100.0), "حجم_غير_صالح");
+    refused(of_kind(chart_kind.pie(), [1.0]).series(new_series(&"ص", [2.0])), "سلسلة_واحدة_فقط");
+    refused(of_kind(chart_kind.bar(), [1.0]).series(new_series(&"ص", [2.0]).drawn_as(series_form.line())), "نوع_لا_يجتمع");
+    refused(new_chart(chart_kind.waterfall(), chart_language.arabic()).series(new_series(&"س", [5.0, 3.0, 9.0]).totals_at([2])), "مجموع_مخالف");
+    refused(of_kind(chart_kind.line(), [1.0, 2.0]).times([day, day], new_date_style(chart_calendar.hijri())), "أوقات_غير_متزايدة");
+}

@@ -1,0 +1,174 @@
+// Where the parts of a chart stand, from the right and from the left, and how charts without values are drawn.
+import std.panicking;
+import std.panic.location;
+import std.num.f64;
+import graphics.color;
+import text_layout.font_collection;
+import charts;
+
+@@track_caller
+def laid_out(description: &chart, _place: source_location): chart_scene {
+    let fonts: mutable font_collection = new_font_collection();
+    match layout_chart(description, &mutable fonts) with | ok(scene) -> { return scene; } | err(_) -> { panic("no layout"); };
+}
+
+// The line of the scene with this text.
+@@track_caller
+def line_of(scene: &chart_scene, text: string, _place: source_location): placed_line {
+    for mark in (*scene).marks() {
+        match *mark with | scene_mark.text(line) -> { if (*line.text() == text) { return clone(&line); }; } | _ -> { };
+    }
+    panic("no such text");
+}
+
+def has_text(scene: &chart_scene, text: string): bool {
+    for mark in (*scene).marks() {
+        match *mark with | scene_mark.text(line) -> { if (*line.text() == text) { return true; }; } | _ -> { };
+    }
+    return false;
+}
+
+def sales(kind: chart_kind, language: chart_language): chart {
+    return new_chart(kind, language).title("T1").categories(["A", "B", "C"]).series(new_series(&"S1", [10.0, 20.0, 30.0]))
+        .series(new_series(&"S2", [5.0, 15.0, 25.0]));
+}
+
+@@test
+def an_arabic_chart_starts_at_the_right(): unit {
+    let description: chart = sales(chart_kind.column(), chart_language.arabic());
+    let scene: chart_scene = laid_out(&description);
+    let plot: area = scene.plot_area();
+    assert(scene.is_right_to_left());
+    assert(line_of(&scene, "A").x() > line_of(&scene, "B").x() && line_of(&scene, "B").x() > line_of(&scene, "C").x());
+    // The title and the numbers of the values are at the right.
+    assert(line_of(&scene, "T1").anchor() == text_anchor.right() && line_of(&scene, "T1").x() > plot.right());
+    assert(line_of(&scene, "30").x() > plot.right());
+    assert(line_of(&scene, "S1").x() > line_of(&scene, "S2").x());
+    // The first series is the right column of its category.
+    let points: &vector data_point = scene.data_points();
+    for first in &*points {
+        for second in &*points {
+            if (first.index() == second.index() && first.series_index() < second.series_index()) { assert(first.anchor().x() > second.anchor().x()); };
+        }
+    }
+}
+
+@@test
+def the_other_direction_is_its_mirror(): unit {
+    let from_right: chart_scene = laid_out(&sales(chart_kind.column(), chart_language.english()).direction(chart_direction.right_to_left()));
+    let from_left: chart_scene = laid_out(&sales(chart_kind.column(), chart_language.english()));
+    assert(line_of(&from_left, "A").x() < line_of(&from_left, "C").x());
+    assert(line_of(&from_left, "30").x() < from_left.plot_area().x());
+    assert(length(*from_right.data_points()) == 6 && length(*from_left.data_points()) == 6);
+    for i in 0..6 {
+        let right: chart_point = (*from_right.data_points())[i].anchor();
+        let left: chart_point = (*from_left.data_points())[i].anchor();
+        assert(approx_eq_f64(right.x() + left.x(), from_left.width(), 1.0e-6, 0.0) && approx_eq_f64(right.y(), left.y(), 1.0e-6, 0.0));
+    }
+}
+
+@@test
+def bars_grow_from_the_side_of_their_names(): unit {
+    let scene: chart_scene = laid_out(&new_chart(chart_kind.bar(), chart_language.arabic()).categories(["A", "B"]).series(new_series(&"S", [10.0, 40.0])));
+    let points: &vector data_point = scene.data_points();
+    assert((*points)[0].anchor().y() < (*points)[1].anchor().y());
+    assert((*points)[1].anchor().x() < (*points)[0].anchor().x());
+    assert(line_of(&scene, "A").x() > scene.plot_area().right());
+}
+
+@@test
+def a_second_axis_stands_at_the_other_side(): unit {
+    let description: chart = new_chart(chart_kind.column(), chart_language.english()).categories(["A", "B"]).series(new_series(&"S1", [10.0, 40.0]))
+        .series(new_series(&"S2", [0.1, 0.7]).drawn_as(series_form.line()).on_second_axis()).second_axis(new_axis().number_style(new_number_style().percent()));
+    let scene: chart_scene = laid_out(&description);
+    assert(line_of(&scene, "40").x() < scene.plot_area().x());
+    assert(line_of(&scene, "0%").x() > scene.plot_area().right());
+}
+
+@@test
+def negative_values_go_below_zero(): unit {
+    let scene: chart_scene = laid_out(&new_chart(chart_kind.column(), chart_language.english()).categories(["A", "B"]).series(new_series(&"S", [10.0, -10.0])));
+    let points: &vector data_point = scene.data_points();
+    let middle: f64 = (*points)[0].bounds().bottom();
+    assert(approx_eq_f64((*points)[1].bounds().y(), middle, 0.01, 0.0) && (*points)[1].bounds().bottom() > middle);
+}
+
+@@test
+def long_names_find_room(): unit {
+    let names: mutable vector string = [];
+    let values: mutable vector f64 = [];
+    for i in 0..40 {
+        append(names, "Department of public relations");
+        append(values, i as f64);
+    }
+    let scene: chart_scene = laid_out(&new_chart(chart_kind.column(), chart_language.english()).categories(names).series(new_series(&"S", values)));
+    let shown: mutable int = 0;
+    for mark in scene.marks() {
+        match *mark with
+        | scene_mark.text(line) -> {
+            assert(line.x() >= 0.0 && line.x() <= scene.width() && line.y() >= 0.0 && line.y() <= scene.height());
+            if (line.y() > scene.plot_area().bottom()) { shown := shown + 1; };
+        }
+        | _ -> { };
+    }
+    // Some of them are shown, and not all.
+    assert(shown > 0 && shown < 40);
+}
+
+@@test
+def charts_without_values_say_so(): unit {
+    let kinds: vector chart_kind = [
+        chart_kind.column(), chart_kind.bar(), chart_kind.line(), chart_kind.area(), chart_kind.pie(), chart_kind.doughnut(), chart_kind.scatter(), chart_kind.bubble(),
+        chart_kind.waterfall(), chart_kind.histogram(), chart_kind.gauge()
+    ];
+    for kind in &kinds {
+        let scene: chart_scene = laid_out(&new_chart(*kind, chart_language.arabic()));
+        assert(length(*scene.data_points()) == 0 && has_text(&scene, "لا توجد بيانات"));
+    }
+}
+
+@@test
+def missing_values_leave_a_gap(): unit {
+    let scene: chart_scene = laid_out(&new_chart(chart_kind.line(), chart_language.english()).categories(["A", "B", "C"]).series(new_series(&"S", [1.0, missing_value(), 3.0])));
+    assert(length(*scene.data_points()) == 2);
+    assert((*scene.data_points())[1].index() == 2);
+}
+
+@@test
+def one_point_and_equal_values_are_drawn(): unit {
+    for kind in [chart_kind.column(), chart_kind.line(), chart_kind.area(), chart_kind.pie(), chart_kind.waterfall()] {
+        let scene: chart_scene = laid_out(&new_chart(kind, chart_language.english()).categories(["A"]).series(new_series(&"S", [7.0])));
+        assert(length(*scene.data_points()) == 1);
+        let anchor: chart_point = (*scene.data_points())[0].anchor();
+        assert(anchor.x() >= 0.0 && anchor.x() <= scene.width() && anchor.y() >= 0.0 && anchor.y() <= scene.height());
+    }
+}
+
+@@test
+def a_pointer_finds_its_value(): unit {
+    let scene: chart_scene = laid_out(&sales(chart_kind.column(), chart_language.arabic()));
+    for i in 0..length(*scene.data_points()) {
+        let bounds: area = (*scene.data_points())[i].bounds();
+        assert(data_point_at(&scene, bounds.x() + bounds.width() / 2.0, bounds.y() + bounds.height() / 2.0) == some(i));
+    }
+    match data_point_at(&scene, -100.0, -100.0) with | some(_) -> { assert(false); } | none -> { };
+    let fonts: mutable font_collection = new_font_collection();
+    assert(length(tooltip_marks(&scene, &mutable fonts, 0)) > 4);
+}
+
+// After the point in the direction of the chart, on the other side at an edge, and never outside.
+@@test
+def a_tooltip_stays_in_the_picture(): unit {
+    assert(tooltip_place(100.0, 50.0, 80.0, 30.0, 400.0, 300.0, false).x() == 110.0);
+    assert(tooltip_place(100.0, 50.0, 80.0, 30.0, 400.0, 300.0, true).x() == 10.0);
+    assert(tooltip_place(390.0, 50.0, 80.0, 30.0, 400.0, 300.0, false).x() == 300.0);
+    assert(tooltip_place(20.0, 295.0, 80.0, 30.0, 400.0, 300.0, true).x() == 30.0);
+    assert(tooltip_place(20.0, 295.0, 80.0, 30.0, 400.0, 300.0, true).y() == 255.0);
+    assert(tooltip_place(20.0, 5.0, 80.0, 30.0, 60.0, 20.0, true).x() == 0.0);
+}
+
+// 3:1 against the background, from WCAG 2.2, 1.4.11.
+@@test
+def colors_stand_out_in_light_and_dark(): unit {
+    for theme in [light_theme(), dark_theme()] { for i in 0..8 { assert(theme.series_color(i).contrast(theme.background()) >= 3.0); }; }
+}

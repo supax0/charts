@@ -1,0 +1,207 @@
+// The same chart as SVG, PNG, PDF and a native Excel chart. The element names of the Excel parts are those of ECMA-376,
+// as XlsxWriter writes them.
+import std.panicking;
+import std.panic.location;
+import std.str;
+import std.fs.read_file;
+import std.fs.mutation;
+import std.string.from_bytes;
+import png;
+import xml.document;
+import xlsx;
+import open_packaging.package;
+import text_layout.font_collection;
+import charts;
+
+def fonts_of_tests(): font_collection {
+    let fonts: mutable font_collection = new_font_collection();
+    match read_bytes("tests/fixtures/IBMPlexSansArabic-Regular.ttf") with
+    | ok(data) -> { assert(fonts.add_font(data)); }
+    | err(_) -> { assert(false); };
+    return fonts;
+}
+
+def sales(kind: chart_kind): chart {
+    return new_chart(kind, chart_language.arabic()).title("المبيعات والمصروفات").categories(["يناير", "فبراير", "مارس"])
+        .series(new_series(&"المبيعات", [120.0, 150.0, 90.0])).series(new_series(&"المصروفات", [80.0, 95.0, missing_value()]));
+}
+
+@@track_caller
+def svg_of(description: &chart, _place: source_location): string {
+    match chart_to_svg(description) with | ok(text) -> { return text; } | err(_) -> { panic("no picture"); };
+}
+
+@@test
+def a_picture_is_xml_that_a_reader_can_name(): unit {
+    let text: string = svg_of(&sales(chart_kind.column()).description("وصف <1> & \"2\""));
+    match parse_xml(&text) with
+    | ok(document) -> {
+        let root: uint = xml_root(&document);
+        assert(xml_name(&document, root) == "svg");
+        assert(xml_attribute_of(&document, root, &"role") == some("img"));
+        assert(xml_attribute_of(&document, root, &"aria-labelledby") == some("chart-title chart-desc"));
+        assert(xml_attribute_of(&document, root, &"xml:lang") == some("ar"));
+        match xml_child_named(&document, root, &"title") with | some(title) -> { assert(xml_text(&document, title) == "المبيعات والمصروفات"); } | none -> { assert(false); };
+        match xml_child_named(&document, root, &"desc") with | some(words) -> { assert(xml_text(&document, words) == "وصف <1> & \"2\""); } | none -> { assert(false); };
+    }
+    | err(_) -> { assert(false); };
+    // An Arabic line that ends at its point on the left starts there in its own direction.
+    assert(contains(&text, &«direction="rtl"»));
+}
+
+@@test
+def each_picture_of_a_page_has_its_own_names(): unit {
+    let fonts: mutable font_collection = fonts_of_tests();
+    match layout_chart(&sales(chart_kind.line()), &mutable fonts) with
+    | ok(scene) -> {
+        match scene_to_svg(&scene, &new_svg_options().id("first<1>").text_as_outlines(true).tooltips(false), &mutable fonts) with
+        | ok(text) -> { assert(contains(&text, &«id="first1-title"») && !contains(&text, &"<text") && !contains(&text, &"fill-opacity")); }
+        | err(_) -> { assert(false); };
+        let none_at_all: mutable font_collection = new_font_collection();
+        match scene_to_svg(&scene, &new_svg_options().text_as_outlines(true), &mutable none_at_all) with
+        | err(error) -> { assert(error.message(chart_language.english()) == "the font collection has no font to draw text with"); }
+        | ok(_) -> { assert(false); };
+    }
+    | err(_) -> { assert(false); };
+}
+
+@@test
+def every_kind_has_a_picture(): unit {
+    let points: chart = new_chart(chart_kind.scatter(), chart_language.arabic()).series(new_point_series(&"س", [1.0, 2.0], [3.0, 5.0]));
+    let bubbles: chart = new_chart(chart_kind.bubble(), chart_language.arabic()).series(new_bubble_series(&"س", [1.0, 2.0], [3.0, 5.0], [10.0, 40.0]));
+    let gauge: chart = new_chart(chart_kind.gauge(), chart_language.arabic()).series(new_series(&"الإنجاز", [72.0])).gauge_target(80.0);
+    let flow: chart = new_chart(chart_kind.waterfall(), chart_language.arabic()).categories(["أول", "ثان", "آخر"])
+        .series(new_series(&"النقد", [100.0, -130.0, missing_value()]).totals_at([2]));
+    let classes: chart = new_chart(chart_kind.histogram(), chart_language.arabic()).series(new_series(&"الأعمار", [21.0, 25.0, 33.0, 38.0, 40.0]));
+    let share: chart = new_chart(chart_kind.doughnut(), chart_language.arabic()).categories(["أ", "ب"]).series(new_series(&"س", [3.0, 1.0])).data_labels(label_content.name_and_percent());
+    for description in [points, bubbles, gauge, flow, classes, share, sales(chart_kind.area()).stacking(series_stacking.percent()), sales(chart_kind.bar())] {
+        match parse_xml(&svg_of(&description)) with | ok(_) -> { } | err(_) -> { assert(false); };
+    }
+}
+
+@@test
+def pixels_are_those_of_the_size_and_scale(): unit {
+    let fonts: mutable font_collection = fonts_of_tests();
+    let theme: chart_theme = dark_theme();
+    match chart_to_png(&sales(chart_kind.column()).size(300.0, 200.0).theme(clone(&theme)), &mutable fonts, scale: 2.0) with
+    | ok(file) -> {
+        match decode_png(&file) with
+        | ok(image) -> {
+            assert(image.width() == 600 && image.height() == 400);
+            assert((*image.pixels())[0] == theme.background().argb());
+        }
+        | err(_) -> { assert(false); };
+    }
+    | err(_) -> { assert(false); };
+}
+
+@@test
+def a_page_is_written(): unit {
+    let fonts: mutable font_collection = fonts_of_tests();
+    let path: string = "tests/chart_page.pdf";
+    match write_chart_pdf(&path, &sales(chart_kind.line()), &mutable fonts) with | ok(_) -> { } | err(_) -> { assert(false); };
+    match read_bytes(&path) with
+    | ok(file) -> { assert(length(file) > 1000 && file[0] == 0x25 && file[1] == 0x50 && file[2] == 0x44 && file[3] == 0x46); }
+    | err(_) -> { assert(false); };
+    match remove_file(&path) with | ok(_) -> { } | err(_) -> { assert(false); };
+}
+
+@@track_caller
+def part_text(file: &vector u8, name: string, _place: source_location): string {
+    match read_opc_package(file) with
+    | ok(whole) -> {
+        match whole.position(&name) with | some(place) -> { return from_bytes(whole.part(place).data()); } | none -> { panic("no such part"); };
+    }
+    | err(_) -> { panic("not a package"); };
+}
+
+@@track_caller
+def excel_of(description: &chart, _place: source_location): vector u8 {
+    match chart_to_excel(description, &"رسم") with | ok(file) -> { return file; } | err(_) -> { panic("no workbook"); };
+}
+
+@@test
+def a_native_chart_reads_its_table(): unit {
+    let file: vector u8 = excel_of(&sales(chart_kind.column()));
+    let text: string = part_text(&file, "/xl/charts/chart1.xml");
+    match parse_xml(&text) with | ok(_) -> { } | err(_) -> { assert(false); };
+    assert(contains(&text, &«<c:barDir val="col"/><c:grouping val="clustered"/>»));
+    assert(contains(&text, &"<c:f>'رسم'!$A$2:$A$4</c:f>") && contains(&text, &"<c:f>'رسم'!$C$2:$C$4</c:f>") && contains(&text, &"<c:f>'رسم'!$C$1</c:f>"));
+    // From the right: the categories are turned, so the values stand at the right, and the texts are Arabic paragraphs.
+    assert(contains(&text, &«<c:orientation val="maxMin"/>») && contains(&text, &«<c:axPos val="r"/>») && contains(&text, &«rtl="1"»));
+    // The missing value has no point in the cache.
+    assert(contains(&text, &«<c:ptCount val="3"/><c:pt idx="0"><c:v>80</c:v></c:pt><c:pt idx="1"><c:v>95</c:v></c:pt></c:numCache>»));
+    let sheet: string = part_text(&file, "/xl/worksheets/sheet1.xml");
+    assert(contains(&sheet, &"<drawing xmlns:r=") && contains(&sheet, &«rightToLeft="1"»));
+    let drawing: string = part_text(&file, "/xl/drawings/drawing1.xml");
+    // 640 by 400 pixels, beside a table of three columns.
+    assert(contains(&drawing, &"<xdr:col>4</xdr:col>") && contains(&drawing, &«<xdr:ext cx="6096000" cy="3810000"/>»));
+    match read_workbook(&file) with
+    | ok(book) -> {
+        assert(length(*book.sheets()) == 1);
+        match (*book.sheets())[0].value(1, 1) with | cell_value.number(value) -> { assert(value == 120.0); } | _ -> { assert(false); };
+    }
+    | err(_) -> { assert(false); };
+}
+
+@@test
+def an_english_chart_starts_at_the_left(): unit {
+    let description: chart = new_chart(chart_kind.line(), chart_language.english()).categories(["Jan", "Feb"]).series(new_series(&"Sales", [1.0, 2.0]));
+    let text: string = part_text(&excel_of(&description), "/xl/charts/chart1.xml");
+    assert(!contains(&text, &"maxMin") && !contains(&text, &«rtl="1"») && contains(&text, &«<c:axPos val="l"/>»));
+}
+
+@@test
+def kinds_that_excel_has_no_element_for_are_built_from_others(): unit {
+    let gauge: chart = new_chart(chart_kind.gauge(), chart_language.english()).series(new_series(&"Done", [60.0]));
+    let ring: string = part_text(&excel_of(&gauge), "/xl/charts/chart1.xml");
+    assert(contains(&ring, &"<c:doughnutChart>") && contains(&ring, &«<c:firstSliceAng val="225"/>»));
+    let flow: chart = new_chart(chart_kind.waterfall(), chart_language.english()).categories(["A", "B", "C"]).series(new_series(&"Cash", [100.0, -30.0, missing_value()]).totals_at([2]));
+    match chart_table(&flow) with
+    | ok(columns) -> {
+        assert(length(columns) == 5);
+        assert((*columns[1].numbers())[1] == 70.0 && (*columns[2].numbers())[0] == 100.0 && (*columns[3].numbers())[1] == 30.0 && (*columns[4].numbers())[2] == 70.0);
+    }
+    | err(_) -> { assert(false); };
+    assert(contains(&part_text(&excel_of(&flow), "/xl/charts/chart1.xml"), &«<c:grouping val="stacked"/>»));
+}
+
+@@test
+def dates_stay_dates_and_hijri_months_are_names(): unit {
+    // 18 February and 20 March 2026.
+    let times: vector int = [20502 * 86400, 20532 * 86400];
+    let line: chart = new_chart(chart_kind.line(), chart_language.arabic()).series(new_series(&"س", [1.0, 2.0]));
+    let dates: string = part_text(&excel_of(&clone(&line).times(clone(&times), new_date_style(chart_calendar.gregorian()))), "/xl/charts/chart1.xml");
+    // The day 46071 of the 1900 system of dates.
+    assert(contains(&dates, &"<c:dateAx>") && contains(&dates, &"<c:v>46071</c:v>"));
+    let hijri: chart = line.times(times, new_date_style(chart_calendar.hijri()).part(date_part.month()));
+    let names: string = part_text(&excel_of(&hijri), "/xl/charts/chart1.xml");
+    assert(contains(&names, &"<c:catAx>") && contains(&names, &"<c:v>رمضان</c:v>"));
+}
+
+@@test
+def charts_share_a_sheet_and_errors_name_it(): unit {
+    let book: mutable workbook = new_workbook();
+    let report: worksheet = new_worksheet(&"Report");
+    book.add_sheet(report);
+    let placed: mutable vector workbook_chart = [];
+    for kind in [chart_kind.column(), chart_kind.pie()] {
+        let description: chart = new_chart(kind, chart_language.english()).categories(["A", "B"]).series(new_series(&"S", [1.0, 2.0]));
+        let name: string = if (kind == chart_kind.pie()) { "Pie data" } else { "Column data" };
+        match add_chart_sheet(&mutable book, &name, description) with | ok(place) -> { append(placed, place.at(&"Report", length(placed) * 22, 0)); } | err(_) -> { assert(false); };
+    }
+    match write_workbook_with_charts(&book, &placed) with
+    | ok(file) -> {
+        let drawing: string = part_text(&file, "/xl/drawings/drawing1.xml");
+        assert(contains(&drawing, &"<xdr:row>22</xdr:row>") && contains(&drawing, &«r:id="rId2"»));
+        assert(contains(&part_text(&file, "/xl/charts/chart2.xml"), &"<c:f>'Pie data'!$A$2:$A$3</c:f>"));
+        match add_charts_to_workbook(&file, &placed) with
+        | err(error) -> { assert(error.message(chart_language.english()) == "the sheet has drawings already: \"Report\""); }
+        | ok(_) -> { assert(false); };
+    }
+    | err(_) -> { assert(false); };
+    let lost: vector workbook_chart = [clone(&placed[0]).at(&"Summary", 0, 0)];
+    match write_workbook_with_charts(&book, &lost) with
+    | err(error) -> { assert(error.message(chart_language.english()) == "the workbook has no sheet named \"Summary\""); }
+    | ok(_) -> { assert(false); };
+}

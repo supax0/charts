@@ -1,0 +1,160 @@
+// The numbers under a chart: ticks, ranges, classes, stacks, shares and curves. The expected values are those of the
+// tests of d3-array, d3-scale and d3-shape, unless a comment says otherwise.
+import std.panicking;
+import std.panic.location;
+import std.num.f64;
+import charts;
+import charts.scale;
+import charts.round_chart;
+
+@@track_caller
+def same(found: vector f64, expected: vector f64, _place: source_location): unit {
+    assert(length(found) == length(expected));
+    for i in 0..length(found) { assert(approx_eq_f64(found[i], expected[i], 1.0e-9, 1.0e-9)); }
+}
+
+@@track_caller
+def same_pair(found: (f64, f64), first: f64, second: f64, _place: source_location): unit {
+    let (start, stop): (f64, f64) = found;
+    assert(approx_eq_f64(start, first, 1.0e-9, 1.0e-9) && approx_eq_f64(stop, second, 1.0e-9, 1.0e-9));
+}
+
+@@test
+def linear_ticks_are_round(): unit {
+    same(linear_ticks(0.0, 1.0, 7.0), [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]);
+    same(linear_ticks(0.0, 1.0, 3.0), [0.0, 0.5, 1.0]);
+    same(linear_ticks(0.0, 1.0, 1.0), [0.0, 1.0]);
+    same(linear_ticks(0.0, 10.0, 7.0), [0.0, 2.0, 4.0, 6.0, 8.0, 10.0]);
+    same(linear_ticks(0.0, 10.0, 3.0), [0.0, 5.0, 10.0]);
+    same(linear_ticks(-10.0, 10.0, 6.0), [-10.0, -5.0, 0.0, 5.0, 10.0]);
+    same(linear_ticks(-10.0, 10.0, 2.0), [-10.0, 0.0, 10.0]);
+    same(linear_ticks(-10.0, 10.0, 1.0), [0.0]);
+    same(linear_ticks(0.0, 2.2, 3.0), [0.0, 1.0, 2.0]);
+    same(linear_ticks(1.0, 1.0, 1.0), [1.0]);
+    assert(length(linear_ticks(0.0, 1.0, 0.0)) == 0);
+}
+
+@@test
+def steps_follow_the_count(): unit {
+    for count in [10.0, 9.0, 8.0] { assert(approx_eq_f64(tick_step(0.0, 1.0, count), 0.1, 1.0e-12, 0.0)); }
+    for count in [7.0, 6.0, 5.0, 4.0] { assert(approx_eq_f64(tick_step(0.0, 1.0, count), 0.2, 1.0e-12, 0.0)); }
+    assert(approx_eq_f64(tick_step(0.0, 1.0, 3.0), 0.5, 1.0e-12, 0.0));
+}
+
+@@test
+def ranges_become_round(): unit {
+    same_pair(nice_range(0.132, 0.876, 1000.0), 0.132, 0.876);
+    same_pair(nice_range(0.132, 0.876, 100.0), 0.13, 0.88);
+    same_pair(nice_range(0.132, 0.876, 30.0), 0.12, 0.88);
+    same_pair(nice_range(0.132, 0.876, 10.0), 0.1, 0.9);
+    same_pair(nice_range(0.132, 0.876, 5.0), 0.0, 1.0);
+    same_pair(nice_range(132.0, 876.0, 100.0), 130.0, 880.0);
+    same_pair(nice_range(132.0, 876.0, 10.0), 100.0, 900.0);
+    same_pair(nice_range(132.0, 876.0, 5.0), 0.0, 1000.0);
+}
+
+@@test
+def logarithmic_ranges_and_ticks(): unit {
+    same_pair(nice_log_range(1.1, 10.9), 1.0, 100.0);
+    same_pair(nice_log_range(0.7, 11.001), 0.1, 100.0);
+    same_pair(nice_log_range(0.01, 0.49), 0.01, 1.0);
+    same_pair(nice_log_range(0.5, 0.5), 0.1, 1.0);
+    same(log_ticks(0.15, 0.68, 10.0), [0.2, 0.3, 0.4, 0.5, 0.6]);
+    same(log_ticks(1.0, 5.0, 10.0), [1.0, 2.0, 3.0, 4.0, 5.0]);
+    assert(length(log_ticks(0.1, 10.0, 10.0)) == 19);
+    same(log_ticks(286.9252014, 329.4978332, 4.0), [290.0, 300.0, 310.0, 320.0]);
+}
+
+// Ranges that an axis meets on its own: no values, one value, and values near the largest numbers.
+@@test
+def axes_have_a_range_for_any_values(): unit {
+    let axis: chart_axis = new_axis();
+    let empty: value_scale = new_value_scale(infinity_f64(), -infinity_f64(), &axis, false);
+    assert(empty.minimum() == 0.0 && empty.maximum() == 1.0);
+    let zero: value_scale = new_value_scale(0.0, 0.0, &axis, false);
+    assert(zero.minimum() == 0.0 && zero.maximum() == 1.0);
+    let single: value_scale = new_value_scale(100.0, 100.0, &axis.includes_zero(false), false);
+    assert(single.minimum() < 100.0 && single.maximum() > 100.0);
+    let large: mutable value_scale = new_value_scale(-1.0e308, 1.0e308, &new_axis(), false);
+    large.set_range(0.0, 200.0);
+    assert(approx_eq_f64(large.position(0.0), 100.0, 1.0e-9, 0.0));
+    let small: value_scale = new_value_scale(0.0, 3.0e-300, &new_axis(), false);
+    assert(length(*small.ticks()) > 1 && small.maximum() < 1.0e-299);
+}
+
+@@test
+def histogram_classes(): unit {
+    let first: distribution = distribute(&[0.0, 0.0, 0.0, 10.0, 20.0, 20.0], &bin_rule.sturges());
+    assert(*first.counts() == [3, 0, 1, 0, 2]);
+    same(clone(first.edges()), [0.0, 5.0, 10.0, 15.0, 20.0, 25.0]);
+    let counted: distribution = distribute(&[0.0, 0.0, 0.0, 10.0, 30.0, 30.0], &bin_rule.count(3));
+    assert(*counted.counts() == [3, 1, 0, 2]);
+    // Equal values have no distance to divide.
+    for rule in [bin_rule.scott(), bin_rule.freedman_diaconis()] {
+        let equal: distribution = distribute(&[1.0, 1.0, 1.0, 1.0], &rule);
+        assert(*equal.counts() == [4]);
+    }
+    // An edge starts the class after it, and the last one ends the last class.
+    let given: distribution = distribute(&[-1.0, 0.0, 10.0, 20.0, 21.0, missing_value()], &bin_rule.edges([0.0, 10.0, 20.0]));
+    assert(*given.counts() == [1, 2]);
+    let nothing: distribution = distribute(&[], &bin_rule.sturges());
+    assert(length(*nothing.counts()) == 0);
+}
+
+@@track_caller
+def same_extent(found: &extent, base: f64, end: f64, _place: source_location): unit {
+    assert(approx_eq_f64((*found).base(), base, 1.0e-12, 0.0) && approx_eq_f64((*found).end(), end, 1.0e-12, 0.0));
+}
+
+@@test
+def stacks_go_up_and_down_from_zero(): unit {
+    let sides: vector vector extent = stack_series(&[[1.0, -2.0, -1.0], [-3.0, -4.0, -2.0], [-5.0, -2.0, 4.0]]);
+    same_extent(&sides[0][0], 0.0, 1.0);
+    same_extent(&sides[0][1], 0.0, -2.0);
+    same_extent(&sides[1][0], 0.0, -3.0);
+    same_extent(&sides[1][1], -2.0, -6.0);
+    same_extent(&sides[2][0], -3.0, -8.0);
+    same_extent(&sides[2][2], 0.0, 4.0);
+    let parts: vector vector extent = stack_series(&[[1.0], [3.0], [5.0], [1.0]], percent: true);
+    same_extent(&parts[1][0], 0.1, 0.4);
+    same_extent(&parts[3][0], 0.9, 1.0);
+    // Nothing to divide, and a value that is missing.
+    let nothing: vector vector extent = stack_series(&[[0.0], [missing_value()]], percent: true);
+    same_extent(&nothing[1][0], 0.0, 0.0);
+}
+
+// Worked out by hand: 100 + 40 - 160 = -20.
+@@test
+def a_waterfall_keeps_its_sum(): unit {
+    let steps: vector extent = waterfall_extents(&[100.0, 40.0, -160.0, missing_value()], &[3]);
+    same_extent(&steps[1], 100.0, 140.0);
+    same_extent(&steps[2], 140.0, -20.0);
+    same_extent(&steps[3], 0.0, -20.0);
+}
+
+@@test
+def shares_of_a_pie_keep_their_order(): unit {
+    let slices: vector pie_slice = pie_slices(&[1.0, 3.0, 2.0]);
+    let third: f64 = pi_f64() / 3.0;
+    let edges: vector f64 = [0.0, third, 4.0 * third, 6.0 * third];
+    for i in 0..3 {
+        assert(slices[i].index() == i);
+        assert(approx_eq_f64(slices[i].start_angle(), edges[i], 1.0e-12, 0.0));
+        assert(approx_eq_f64(slices[i].end_angle(), edges[i + 1], 1.0e-12, 0.0));
+    }
+    for empty in pie_slices(&[0.0, 0.0]) { assert(empty.share() == 0.0 && empty.end_angle() == 0.0); }
+}
+
+@@test
+def smooth_lines_do_not_swing(): unit {
+    let points: vector chart_point = [new_chart_point(0.0, 1.0), new_chart_point(1.0, 3.0), new_chart_point(2.0, 1.0), new_chart_point(3.0, 3.0)];
+    assert(svg_path_data(&line_path(&points, line_shape.smooth())) == "M0 1C0.33 2 0.67 3 1 3C1.33 3 1.67 1 2 1C2.33 1 2.67 2 3 3");
+}
+
+@@test
+def steps_rise_where_they_are_asked_to(): unit {
+    let points: vector chart_point = [new_chart_point(0.0, 1.0), new_chart_point(1.0, 3.0), new_chart_point(2.0, 1.0)];
+    assert(svg_path_data(&line_path(&points, line_shape.step_middle())) == "M0 1L0.5 1L0.5 3L1 3L1.5 3L1.5 1L2 1");
+    assert(svg_path_data(&line_path(&points, line_shape.step_before())) == "M0 1L0 3L1 3L1 1L2 1");
+    assert(svg_path_data(&line_path(&points, line_shape.step_after())) == "M0 1L1 1L1 3L2 3L2 1");
+}
