@@ -1,0 +1,25 @@
+[package]
+name = "charts"
+version = "0.1.2"
+description = "Arabic and English charts from one description, as SVG, pixels, PDF and native Excel charts"
+license = "MIT"
+repository = "https://github.com/supax0/charts"
+
+[package.names]
+ar = "رسوم_بيانية"
+
+[dependencies]
+arabic = "0.1.2"
+datetime = "0.1.2"
+graphics = "0.1.0"
+hijri = "0.1.2"
+open_packaging = "0.1.2"
+pdf = "0.1.2"
+png = "0.1.0"
+text_layout = "0.1.0"
+unicode_bidi = "0.1.2"
+xlsx = "0.1.2"
+xml = "0.1.2"
+
+[lib]
+path = "src/charts.sn"
