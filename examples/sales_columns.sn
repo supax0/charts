@@ -1,0 +1,22 @@
+// The sales of two branches as columns, from the right, in the file sales.svg.
+import std.io.stdio.println;
+import std.fs.write_bytes;
+import std.string.from_bytes;
+import charts;
+
+def sales(): chart {
+    return new_chart(chart_kind.column(), chart_language.arabic()).title("مبيعات الفرعين").subtitle("بآلاف الريالات، 2026")
+        .categories(["الربع الأول", "الربع الثاني", "الربع الثالث", "الربع الرابع"]).series(new_series(&"الرياض", [420.0, 515.5, 498.0, 610.0]))
+        .series(new_series(&"جدة", [310.0, 288.0, 365.25, 402.0])).digits(chart_digits.arabic_indic()).data_labels(label_content.value());
+}
+
+def main(): int {
+    match chart_to_svg(&sales()) with
+    | ok(picture) -> {
+        match write_bytes(&"sales.svg", &bytes_from_text(picture)) with
+        | ok(_) -> { return 0; }
+        | err(_) -> { println("sales.svg could not be written"); };
+    }
+    | err(error) -> { println(error.message(chart_language.english())); };
+    return 1;
+}

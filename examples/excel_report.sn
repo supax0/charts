@@ -1,0 +1,30 @@
+// A workbook with two charts on one sheet, which a person can edit in the program that opens it. The numbers of each
+// chart are on a sheet of their own.
+import std.io.stdio.println;
+import std.fs.write_bytes;
+import xlsx;
+import charts;
+
+def report(): result vector u8, chart_error {
+    let book: mutable workbook = new_workbook();
+    book.add_sheet(new_worksheet(&"Report"));
+    let expenses: chart = new_chart(chart_kind.pie(), chart_language.english()).title("Expenses").categories(["Salaries", "Rent", "Supplies", "Transport"])
+        .series(new_series(&"Expenses", [86000.0, 24000.0, 11500.0, 7300.0])).data_labels(label_content.percent());
+    let sales: chart = new_chart(chart_kind.line(), chart_language.english()).title("Sales").categories(["Q1", "Q2", "Q3", "Q4"])
+        .series(new_series(&"2025", [310.0, 288.0, 365.0, 402.0])).series(new_series(&"2026", [420.0, 515.0, 498.0, 610.0]).markers(true));
+    let first: workbook_chart = add_chart_sheet(&mutable book, &"Expenses data", expenses)?;
+    let second: workbook_chart = add_chart_sheet(&mutable book, &"Sales data", sales)?;
+    // The second chart is below the first one, 22 rows down.
+    return write_workbook_with_charts(&book, &[first.at(&"Report", 1, 0), second.at(&"Report", 23, 0)]);
+}
+
+def main(): int {
+    match report() with
+    | ok(file) -> {
+        match write_bytes(&"report.xlsx", &file) with
+        | ok(_) -> { return 0; }
+        | err(_) -> { println("report.xlsx could not be written"); };
+    }
+    | err(error) -> { println(error.message(chart_language.english())); };
+    return 1;
+}

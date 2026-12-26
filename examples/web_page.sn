@@ -1,0 +1,51 @@
+// A page for a browser with two charts: the way from the opening balance to the closing one, and daily sales with the
+// days of Ramadan. The names inside each picture are its own, so that both can stand in one page.
+import std.io.stdio.println;
+import std.fs.write_bytes;
+import std.string.from_bytes;
+import std.slice.join;
+import text_layout.font_collection;
+import charts;
+
+def cash(): chart {
+    return new_chart(chart_kind.waterfall(), chart_language.arabic()).title("حركة النقد").categories(["رصيد أول المدة", "المبيعات", "الرواتب", "الإيجار", "رصيد آخر المدة"])
+        .series(new_series(&"النقد", [50000.0, 82000.0, -61000.0, -12000.0, missing_value()]).totals_at([4])).data_labels(label_content.value()).theme(dark_theme());
+}
+
+def daily_sales(): chart {
+    // 18 February 2026 at midnight, the first of Ramadan 1447.
+    let first: int = 20502 * 86400;
+    let times: mutable vector int = [];
+    let values: mutable vector f64 = [];
+    for day in 0..30 {
+        append(times, first + day * 86400);
+        append(values, (4000 + (day * 37) % 11 * 150 + day * 60) as f64);
+    }
+    return new_chart(chart_kind.line(), chart_language.arabic()).title("مبيعات رمضان").times(times, new_date_style(chart_calendar.hijri()))
+        .series(new_series(&"المبيعات", values).line_shape(line_shape.smooth())).value_axis(new_axis().number_style(new_number_style().currency("ر.س")));
+}
+
+def page(): result string, chart_error {
+    let fonts: mutable font_collection = new_font_collection();
+    let pictures: mutable vector string = [];
+    let descriptions: vector chart = [cash(), daily_sales()];
+    let names: vector string = ["cash", "sales"];
+    for i in 0..length(descriptions) {
+        let scene: chart_scene = layout_chart(&descriptions[i], &mutable fonts)?;
+        let picture: string = scene_to_svg(&scene, &new_svg_options().id(&names[i]), &mutable fonts)?;
+        append(pictures, picture);
+    }
+    let body: string = join(&pictures, &"\n");
+    return ok(join(&["<!DOCTYPE html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\"><title>النقد والمبيعات</title></head><body>", body, "</body></html>"], &"\n"));
+}
+
+def main(): int {
+    match page() with
+    | ok(text) -> {
+        match write_bytes(&"charts.html", &bytes_from_text(text)) with
+        | ok(_) -> { return 0; }
+        | err(_) -> { println("charts.html could not be written"); };
+    }
+    | err(error) -> { println(error.message(chart_language.english())); };
+    return 1;
+}

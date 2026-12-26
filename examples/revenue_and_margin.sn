@@ -1,0 +1,38 @@
+// The revenue of six months as columns and the profit margin as a line on a second axis, as a picture and as a page.
+// The font is the one of the tests; a program brings its own.
+import std.io.stdio.println;
+import std.fs.read_file;
+import std.fs.write_bytes;
+import text_layout.font_collection;
+import charts;
+
+def revenue(): chart {
+    let margin: chart_axis = new_axis().title("Margin").number_style(new_number_style().percent()).minimum(0.0).maximum(0.4);
+    return new_chart(chart_kind.column(), chart_language.english()).title("Revenue and margin").categories(["Jan", "Feb", "Mar", "Apr", "May", "Jun"])
+        .series(new_series(&"Revenue", [1250000.0, 1410000.0, 1325000.0, 1580000.0, 1610000.0, 1742000.0]))
+        .series(new_series(&"Margin", [0.18, 0.21, 0.19, 0.24, 0.26, 0.27]).drawn_as(series_form.line()).markers(true).on_second_axis())
+        .value_axis(new_axis().title("Revenue").number_style(new_number_style().short())).second_axis(margin).legend(legend_place.bottom());
+}
+
+def write_files(fonts: &mutable font_collection): result bool, chart_error {
+    let description: chart = revenue();
+    let picture: vector u8 = chart_to_png(&description, fonts, scale: 2.0)?;
+    match write_bytes(&"revenue.png", &picture) with | ok(_) -> { } | err(_) -> { println("revenue.png could not be written"); };
+    return write_chart_pdf(&"revenue.pdf", &description, fonts);
+}
+
+def main(): int {
+    let fonts: mutable font_collection = new_font_collection();
+    match read_bytes("tests/fixtures/IBMPlexSansArabic-Regular.ttf") with
+    | ok(data) -> { fonts.add_font(data); }
+    | err(_) -> {
+        println("the font could not be read");
+        return 1;
+    };
+    match write_files(&mutable fonts) with
+    | ok(_) -> { return 0; }
+    | err(error) -> {
+        println(error.message(chart_language.english()));
+        return 1;
+    };
+}
